@@ -132,43 +132,52 @@ async function selectAll(build) {
  * inserts and skips the clashing rows.
  */
 async function insertOutcomes(rows, state) {
-  let written = 0;
+  let written = 0, skipped = 0;
   for (let i = 0; i < rows.length; i += 100) {
     const chunk = rows.slice(i, i + 100);
-    let error = await tolerantWrite(state, cols => supabaseAdmin.from('recommendation_outcomes')
+    const res = await tolerantWrite(state, cols => supabaseAdmin.from('recommendation_outcomes')
       .upsert(chunk.map(r => omit(r, cols)), { onConflict: 'recommendation_id,checkpoint_label', ignoreDuplicates: true })
       .select('id'));
-    if (!error) { written += chunk.length; continue; }
-    if (error.code === '23505') {
+    if (!res.error) {
+      // With ignoreDuplicates + .select('id'), PostgREST returns only newly
+      // inserted rows.  When data is null (e.g. in tests) assume all written.
+      const actual = Array.isArray(res.data) ? res.data.length : chunk.length;
+      written += actual;
+      skipped += chunk.length - actual;
+      continue;
+    }
+    if (res.error.code === '23505') {
       for (const r of chunk) {
-        const e1 = await tolerantWrite(state, cols => supabaseAdmin.from('recommendation_outcomes')
+        const r1 = await tolerantWrite(state, cols => supabaseAdmin.from('recommendation_outcomes')
           .upsert(omit(r, cols), { onConflict: 'recommendation_id,checkpoint_label', ignoreDuplicates: true })
           .select('id'));
-        if (!e1) written++;
-        else if (e1.code !== '23505') console.error(`   ❌ outcome insert failed: ${e1.message}`);
+        if (!r1.error) { const n = Array.isArray(r1.data) ? r1.data.length : 1; written += n; skipped += 1 - n; }
+        else if (r1.error.code !== '23505') console.error(`   ❌ outcome insert failed: ${r1.error.message}`);
+        else skipped++;
       }
       continue;
     }
-    console.error(`   ❌ outcome insert failed for ${chunk.length} rows: ${error.message} [code=${error.code}]`);
+    console.error(`   ❌ outcome insert failed for ${chunk.length} rows: ${res.error.message} [code=${res.error.code}]`);
   }
-  return written;
+  return { written, skipped };
 }
 
-/** Runs write(missingColumns), dropping each column PostgREST reports missing, one at a time. */
+/** Runs write(missingColumns), dropping each column PostgREST reports missing, one at a time.
+ *  Returns { data, error } — data is the PostgREST response rows on success. */
 async function tolerantWrite(state, write) {
   state.missing = state.missing || new Set();
   for (let tries = 0; tries <= NEW_COLUMNS.length; tries++) {
     const res = await write(state.missing);
-    const { error } = res;
-    if (!error) return null;
+    const { data, error } = res;
+    if (!error) return { data: data || [], error: null };
     if (tries === 0) console.warn(`   ⚠ tolerantWrite attempt ${tries}: code=${error.code} msg=${String(error.message).slice(0, 120)}`);
-    if (!isMissingColumn(error)) return error;
+    if (!isMissingColumn(error)) return { data: null, error };
     const col = missingColumnName(error);
-    if (!col || state.missing.has(col) || !NEW_COLUMNS.includes(col)) return error;
+    if (!col || state.missing.has(col) || !NEW_COLUMNS.includes(col)) return { data: null, error };
     state.missing.add(col);
     console.warn(`   ⚠ recommendation_outcomes.${col} does not exist yet (pending migration) — writing without it`);
   }
-  return { message: 'too many missing columns' };
+  return { data: null, error: { message: 'too many missing columns' } };
 }
 
 function missingColumnName(error) {
@@ -396,11 +405,11 @@ async function runTrackRecordCheckpoints(opts = {}) {
 
   const state = { missing: new Set() };
   console.log(`📋 Inserting ${toInsert.length} new outcomes, retrying ${toRetry.length} existing...`);
-  const written = await insertOutcomes(toInsert, state);
+  const { written, skipped } = await insertOutcomes(toInsert, state);
   let updated = 0;
   for (const { id, row } of toRetry) {
-    const error = await tolerantWrite(state, cols => supabaseAdmin.from('recommendation_outcomes').update(omit(row, cols)).eq('id', id));
-    if (!error) updated++;
+    const res = await tolerantWrite(state, cols => supabaseAdmin.from('recommendation_outcomes').update(omit(row, cols)).eq('id', id));
+    if (!res.error) updated++;
   }
 
   // SA2: keep recommendations.outcome_correct in step with the checkpoints.
@@ -419,19 +428,20 @@ async function runTrackRecordCheckpoints(opts = {}) {
   const reasonText = Object.entries(reasons).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => `${v}× ${k}`).join('; ');
   const detail = `[${runLabel}] ${preds.length} signals, ${c.due} checkpoints due: ${c.measured} measured, ` +
     `${c.notMeasurable} not measurable${reasonText ? ` (${reasonText})` : ''}; ${c.already} already recorded, ` +
-    `${c.waiting} not yet due; ${c.rescored || 0} legacy rows re-scored; ${written} rows written, ${updated} existing rows re-scored, ${outcomeCorrectUpdated} outcome_correct updated`;
+    `${c.waiting} not yet due; ${c.rescored || 0} legacy rows re-scored; ${written} new rows written` +
+    `${skipped ? ` (${skipped} already existed)` : ''}, ${updated} existing rows re-scored, ${outcomeCorrectUpdated} outcome_correct updated`;
   console.log(`📋 Track record complete: ${detail}`);
 
+  const failed = toInsert.length - written - skipped;
   await reportRun({
     engineName:     'trackRecordEngine',
     durationMs:     Date.now() - engineStart,
-    // Rows actually written this run (measured or honestly not measurable).
     itemsProcessed: written + updated,
     itemsExpected:  c.due || null,
-    itemsFailed:    toInsert.length - written,
+    itemsFailed:    failed > 0 ? failed : 0,
     detail,
   });
-  return { ...c, written, updated, outcomeCorrectUpdated, measuredWritten, signals: preds.length, reasons };
+  return { ...c, written, skipped, updated, outcomeCorrectUpdated, measuredWritten, signals: preds.length, reasons };
 }
 
 /** Written before SA1/SA3: priced on the run day, under the old 0.00%-is-correct rules. */
