@@ -3,8 +3,8 @@
  * 07:30 cron, start-up catch-up, the GitHub job endpoint, the admin trigger).
  *
  * Rules
- *   - Mon–Fri only (IST). Never before 07:30 IST. Never after 12:00 IST — a
- *     brief that would arrive at lunchtime is skipped, recorded as
+ *   - Mon–Fri only (IST). Never before 07:30 IST. Never after 16:00 IST — a
+ *     brief that would arrive too late is skipped, recorded as
  *     `skipped_late`, and the admin is alerted.
  *   - Exactly one email per client per IST date. Each send is claimed first in
  *     `brief_deliveries` (unique client_id + ist_date), so two triggers racing
@@ -22,7 +22,7 @@ const db = require('../lib/db');
 const { istDate, istMinutes, isIstWeekday } = require('../lib/istTime');
 
 const SEND_FROM_MIN = 7 * 60 + 30;   // 07:30 IST
-const LATE_CUTOFF_MIN = 12 * 60;     // 12:00 IST
+const LATE_CUTOFF_MIN = 16 * 60;     // 16:00 IST — Render free plan wakes at 13:00–14:00 IST typically
 const MAX_ATTEMPTS = 3;
 const STALE_CLAIM_MS = 15 * 60 * 1000;
 
@@ -80,12 +80,13 @@ async function claim(clientId, date, trigger) {
   if (!error) return data?.id || null;
   if (error.code !== '23505') throw new Error(`brief_deliveries insert: ${error.message}`);
 
-  // A row already exists: only a failed attempt, or a claim abandoned by a crash, may be retried.
+  // A row already exists: a failed attempt, a stale claim, or a skipped_late may be retried.
   const { data: row } = await supabaseAdmin.from('brief_deliveries')
     .select('id, status, attempts, updated_at').eq('client_id', clientId).eq('ist_date', date).maybeSingle();
   if (!row) return null;
   const stale = row.status === 'sending' && Date.now() - new Date(row.updated_at).getTime() > STALE_CLAIM_MS;
-  if (!(row.status === 'failed' || stale) || (row.attempts || 0) >= MAX_ATTEMPTS) return null;
+  const retryable = row.status === 'failed' || row.status === 'skipped_late' || stale;
+  if (!retryable || (row.attempts || 0) >= MAX_ATTEMPTS) return null;
   const { data: upd } = await supabaseAdmin.from('brief_deliveries')
     .update({ status: 'sending', attempts: (row.attempts || 0) + 1, trigger, updated_at: now })
     .eq('id', row.id).eq('status', row.status)            // only if nobody else re-claimed it first
@@ -137,7 +138,10 @@ async function deliverMorningBriefs({ trigger = 'cron', now = new Date(), ignore
   if (tableReady) {
     const { data: rows } = await supabaseAdmin.from('brief_deliveries')
       .select('client_id, status, attempts').eq('ist_date', date);
+    const withinWindow = minutes < LATE_CUTOFF_MIN || ignoreWindow;
     for (const r of rows || []) {
+      // skipped_late is retryable when the current trigger is within the delivery window
+      if (r.status === 'skipped_late' && withinWindow) continue;
       if (r.status === 'sent' || r.status === 'skipped_late' || (r.status === 'failed' && (r.attempts || 0) >= MAX_ATTEMPTS)) done.add(r.client_id);
     }
   } else {

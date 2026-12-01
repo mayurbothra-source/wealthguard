@@ -38,7 +38,8 @@ email.sendMorningBrief = async (c) => {
 const at = (isoUtc) => new Date(isoUtc);
 const FRI_0731 = at('2026-11-13T02:01:00Z');   // Fri 07:31 IST
 const FRI_0700 = at('2026-11-13T01:30:00Z');   // Fri 07:00 IST
-const FRI_1201 = at('2026-11-13T06:31:00Z');   // Fri 12:01 IST
+const FRI_1201 = at('2026-11-13T06:31:00Z');   // Fri 12:01 IST (within 16:00 window)
+const FRI_1601 = at('2026-11-13T10:31:00Z');   // Fri 16:01 IST (past cutoff)
 const SAT_0800 = at('2026-11-14T02:30:00Z');   // Sat 08:00 IST
 
 function reset() {
@@ -105,18 +106,26 @@ const quiet = async fn => { const l = console.log, w = console.warn; console.log
   for (let i = 0; i < 4; i++) await quiet(() => deliverMorningBriefs({ trigger: 'job', now: FRI_0731 }));
   ck('a client that keeps failing is tried 3 times, then left alone', DB.rows('brief_deliveries').find(x => x.client_id === 'c2').attempts === 3);
 
-  console.log('── late cutoff ──');
+  console.log('── late cutoff (16:00 IST for Render free plan) ──');
   reset();
-  r = await quiet(() => deliverMorningBriefs({ trigger: 'catch-up', now: FRI_1201 }));
-  ck('after 12:00 IST with nothing sent: skipped_late, no email', r.status === 'skipped_late' && sends.length === 0 && r.pending === 2);
+  r = await quiet(() => deliverMorningBriefs({ trigger: 'catch-up', now: FRI_1601 }));
+  ck('after 16:00 IST with nothing sent: skipped_late, no email', r.status === 'skipped_late' && sends.length === 0 && r.pending === 2);
   ck('…recorded per client as skipped_late', DB.rows('brief_deliveries').filter(x => x.status === 'skipped_late').length === 2);
   ck('…and reported as an anomaly (admin alert)', reports.some(x => x.engineName === 'morningBriefDelivery' && x.itemsProcessed === 0 && x.itemsExpected === 2 && /skipped_late/.test(x.detail)));
   r = await quiet(() => deliverMorningBriefs({ trigger: 'catch-up', now: at('2026-11-13T12:00:00Z') }));
   ck('a later wake-up the same day does nothing more', r.status === 'already_sent' && sends.length === 0);
   reset();
   await quiet(() => deliverMorningBriefs({ trigger: 'job', now: FRI_0731 }));
+  r = await quiet(() => deliverMorningBriefs({ trigger: 'catch-up', now: FRI_1601 }));
+  ck('after 16:00 when the brief already went: already_sent, no alert', r.status === 'already_sent' && !reports.some(x => x.engineName === 'morningBriefDelivery'));
+
+  console.log('── skipped_late recovery (within window retry) ──');
+  reset();
+  r = await quiet(() => deliverMorningBriefs({ trigger: 'catch-up', now: FRI_1601 }));
+  ck('first trigger at 16:01: skipped_late', r.status === 'skipped_late');
+  sends = []; reports.length = 0;
   r = await quiet(() => deliverMorningBriefs({ trigger: 'catch-up', now: FRI_1201 }));
-  ck('after 12:00 when the brief already went: already_sent, no alert', r.status === 'already_sent' && !reports.some(x => x.engineName === 'morningBriefDelivery'));
+  ck('a catch-up at 12:01 IST (within window) retries skipped_late and sends', r.status === 'sent' && r.sent === 2 && sends.length === 2);
 
   console.log('── before migration 011 ──');
   reset(); DB.missingTables.add('brief_deliveries');
