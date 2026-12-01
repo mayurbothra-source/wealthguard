@@ -51,6 +51,12 @@ const fp = require('../backend/services/fundamentalsProvider');
   ck('a timeout is a failed fetch', fp.isFailedFetch({ price_stats: null, price_reason: 'chart fetch failed (timed out)' }));
   ck('"statically priced" is a fact, not a failure', !fp.isFailedFetch({ price_stats: null, price_reason: 'statically priced — no market history exists' }));
   ck('a row that HAS price stats is never a failure', !fp.isFailedFetch({ price_stats: { data_points: 250 }, price_reason: 'chart fetch failed (HTTP 429)' }));
+
+  console.log('\n── stale-cache fallback rows are not treated as failures ──');
+  ck('stale fallback with real data_points is NOT a failed fetch',
+    !fp.isFailedFetch({ price_stats: { data_points: 200 }, price_reason: 'stale cache fallback (chart fetch failed (HTTP 429); using cached data from 2026-11-29)' }));
+  ck('stale fallback reason without data_points IS still a failed fetch',
+    fp.isFailedFetch({ price_stats: null, price_reason: 'stale cache fallback (chart fetch failed (HTTP 429); using cached data from 2026-11-29)' }));
 })();
 
 // ── track record: a checkpoint can only be measured once its day has arrived ──

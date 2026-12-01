@@ -67,12 +67,12 @@ const YAHOO_HEADERS = {
 // Yahoo tolerates automated requests but not a burst of 120. The weekly
 // scoring run has plenty of time, so pace it.
 const IS_TEST = process.env.NODE_ENV === 'test';
-const FETCH_GAP_MS      = IS_TEST ? 0 : 1500;   // slower, but the run is kept awake now
+const FETCH_GAP_MS      = IS_TEST ? 0 : 2500;   // 2.5s gap reduces Yahoo 429 rate
 // When Yahoo answers 429 (too many requests) or a server error, wait and try again
 // (on the second host too) instead of giving up. The 2 Nov run lost 74 of 120
 // instruments to 429s with no retry, so most of the universe scored identically.
 const RETRY_WAITS_MS    = IS_TEST ? [0, 0, 0] : [4000, 10000, 25000];
-const SECOND_PASS_WAIT_MS = IS_TEST ? 0 : 30000;
+const SECOND_PASS_WAIT_MS = IS_TEST ? 0 : 60000;
 const YAHOO_HOSTS = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'];
 const REQUEST_TIMEOUT_MS = 10000;
 const CACHE_MAX_AGE_HRS  = 30;   // one scoring cycle plus slack
@@ -433,6 +433,17 @@ async function buildMetrics(instruments, opts = {}) {
       await sleep(FETCH_GAP_MS);
     }
 
+    // STALE-CACHE FALLBACK: when a fresh fetch fails (429, timeout) but we
+    // have a previous successful cache entry, use it even though it's older
+    // than CACHE_MAX_AGE_HRS. A stock's 1-year chart barely changes in 48h;
+    // "no data" forces WATCH regardless of composite score.
+    if (!priceStats && isFailedFetch({ price_stats: null, price_reason: priceReason })
+        && cached?.price_stats?.data_points) {
+      priceStats = cached.price_stats;
+      priceReason = `stale cache fallback (${priceReason}; using cached data from ${cached.refreshed_at})`;
+      summary.stale_fallback = (summary.stale_fallback || 0) + 1;
+    }
+
     // Fundamentals only make sense for a listed company. A fund, ETF, bond or
     // gold instrument has no PE or ROE, so we do not pretend to look.
     const isCompany = ['large_cap_equity', 'mid_cap_equity', 'small_cap_equity'].includes(inst.category);
@@ -440,10 +451,20 @@ async function buildMetrics(instruments, opts = {}) {
     if (isCompany && !staticPriced) {
       const f = await fetchFundamentals(inst.yahoo_ticker);
       fundamentals = f.data; fundReason = f.reason;
+      if (!fundamentals && cached?.fundamentals) {
+        fundamentals = cached.fundamentals;
+        fundReason = `stale cache fallback (${fundReason}; using cached data)`;
+      }
       await sleep(FETCH_GAP_MS);
     } else if (!isCompany) {
       fundReason = 'not a listed company — company fundamentals do not apply';
     }
+
+    // When stale cache was used, keep the original refreshed_at so the next
+    // run will still attempt a fresh fetch (isFresh will return false).
+    const usedStalePrice = priceReason && priceReason.startsWith('stale cache fallback');
+    const usedStaleFund  = fundReason && fundReason.startsWith('stale cache fallback');
+    const staleFallbackUsed = usedStalePrice || usedStaleFund;
 
     metrics[symbol] = {
       symbol,
@@ -452,7 +473,7 @@ async function buildMetrics(instruments, opts = {}) {
       fundamentals,
       price_reason: priceReason,
       fundamentals_reason: fundReason,
-      refreshed_at: new Date().toISOString(),
+      refreshed_at: staleFallbackUsed ? (cached?.refreshed_at || new Date().toISOString()) : new Date().toISOString(),
     };
 
     summary.fetched++;
@@ -529,9 +550,10 @@ async function buildMetrics(instruments, opts = {}) {
 
 /** One line so a scoring run cannot look clean while flying blind. */
 function logSummary(summary) {
+  const staleLine = summary.stale_fallback ? `, ${summary.stale_fallback} stale-cache fallback` : '';
   console.log(`   Fundamentals: ${summary.with_price_history}/${summary.total} with price history, ` +
               `${summary.with_fundamentals}/${summary.total} with company fundamentals ` +
-              `(${summary.from_cache} cached, ${summary.fetched} fetched)`);
+              `(${summary.from_cache} cached, ${summary.fetched} fetched${staleLine})`);
   if (summary.no_price_feed) {
     console.warn(`   ⚠ ${summary.no_price_feed} instrument(s) have no price history. ` +
                  `Those cannot receive a directional signal — see the reasons below.`);
