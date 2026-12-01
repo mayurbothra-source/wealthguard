@@ -93,9 +93,18 @@ async function gatherMarketNews() {
     fetchNewsRSS('global economy oil gold war geopolitical India impact'),
     fetchNewsRSS('earnings India quarterly results corporate announcement'),
   ]);
-  return [...indiaMarket, ...regulatory, ...global, ...sectoral]
-    .filter((item, idx, arr) => arr.findIndex(i => i.title === item.title) === idx)
-    .slice(0, 50); // deduplicated, max 50 items
+  const all = [...indiaMarket, ...regulatory, ...global, ...sectoral]
+    .filter((item, idx, arr) => arr.findIndex(i => i.title === item.title) === idx);
+  const now = Date.now();
+  const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+  const FALLBACK_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+  const withAge = all.map(item => {
+    const pub = item.pubDate ? new Date(item.pubDate).getTime() : 0;
+    return { ...item, age_ms: pub > 0 ? now - pub : Infinity };
+  });
+  let recent = withAge.filter(i => i.age_ms <= MAX_AGE_MS);
+  if (recent.length < 2) recent = withAge.filter(i => i.age_ms <= FALLBACK_AGE_MS);
+  return recent.slice(0, 50);
 }
 
 async function detectEventsFromNews(newsItems) {
@@ -105,6 +114,8 @@ async function detectEventsFromNews(newsItems) {
 
   const result = await askGemini(`
 You are a financial markets analyst for Indian investors. Analyze these recent news headlines and identify MAJOR events that could materially affect Indian stock market instruments.
+
+IMPORTANT: Only include events from the past 7 days. Ignore any headline about events that happened weeks or months ago (e.g. a past budget session, old regulatory announcements).
 
 HEADLINES:
 ${headlines}
