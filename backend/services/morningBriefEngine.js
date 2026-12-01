@@ -74,6 +74,22 @@ function marketRegimeLabel(vix) {
   return 'High';
 }
 
+function buildNiftyPrediction(niftyClose, vix) {
+  if (niftyClose == null || vix == null || !isFinite(niftyClose) || !isFinite(vix)) return null;
+  let prediction, confidence;
+  if (vix < 15)       { prediction = 'Bullish';  confidence = 0.6; }
+  else if (vix <= 20) { prediction = 'Neutral';  confidence = 0.5; }
+  else if (vix <= 30) { prediction = 'Cautious'; confidence = 0.4; }
+  else                { prediction = 'Cautious'; confidence = 0.3; }
+  const halfRange = (vix / 100) * 0.5 * niftyClose;
+  return {
+    nifty_prediction: prediction,
+    nifty_confidence: confidence,
+    nifty_range_low:  Math.round(niftyClose - halfRange),
+    nifty_range_high: Math.round(niftyClose + halfRange),
+  };
+}
+
 function buildMarketFigures(snapshot) {
   const fmtWhen = iso => new Date(iso).toLocaleString('en-IN',
     { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
@@ -604,8 +620,11 @@ function getSharedSections({ force = false } = {}) {
     // VIX as shown in the email, stored on every brief row (vix_at_brief, market_regime).
     const vixFig = marketFigures.find(f => f.key === 'vix');
     const vixAtBrief = vixFig && vixFig.status !== 'missing' && vixFig.price != null ? Number(vixFig.price) : null;
+    const niftyFig = marketFigures.find(f => f.key === 'nifty');
+    const niftyClose = niftyFig && niftyFig.status !== 'missing' && niftyFig.price != null ? Number(niftyFig.price) : null;
+    const niftyPrediction = buildNiftyPrediction(niftyClose, vixAtBrief);
     return { marketSnapshot, marketFigures, news, trackRecord, vixAtBrief, marketRegime: marketRegimeLabel(vixAtBrief),
-             educationPoint: await buildEducationPoint(), dataNotes: [] };
+             niftyPrediction, educationPoint: await buildEducationPoint(), dataNotes: [] };
   })();
   _shared = { key, at: Date.now(), promise };
   promise.catch(() => { if (_shared && _shared.promise === promise) _shared = null; });
@@ -717,6 +736,7 @@ async function buildBriefForClient(client, shared) {
     track_record:    shared.trackRecord || null,
     vix_at_brief:    shared.vixAtBrief ?? null,
     market_regime:   shared.marketRegime ?? null,
+    nifty_prediction: shared.niftyPrediction,
     top_signals:     ideas.map(i => ({ symbol: i.symbol, action: i.action, rationale: i.rationale })),
     goal_note:       goalNote,
     starting_plan:   plan,
@@ -729,7 +749,9 @@ async function buildBriefForClient(client, shared) {
     '',
     `TODAY: ${todayAction}`,
     '',
-    'MARKET SNAPSHOT', ...(shared.marketFigures || []).map(f => `• ${f.line}`), shared.marketSnapshot,
+    'MARKET SNAPSHOT', ...(shared.marketFigures || []).map(f => `• ${f.line}`),
+    shared.niftyPrediction ? `Weekly outlook: ${shared.niftyPrediction.nifty_prediction} (confidence ${(shared.niftyPrediction.nifty_confidence * 100).toFixed(0)}%) — range ₹${shared.niftyPrediction.nifty_range_low.toLocaleString('en-IN')}–₹${shared.niftyPrediction.nifty_range_high.toLocaleString('en-IN')}. Directional indicator only, not trading advice.` : '',
+    shared.marketSnapshot,
     shared.trackRecord ? `\nOUR TRACK RECORD\n${shared.trackRecord.text}${shared.trackRecord.disclaimer ? `\n${shared.trackRecord.disclaimer}` : ''}` : '',
     shared.news.length ? `\nIN THE NEWS\n${shared.news.map(n => `• ${n.title}${n.severity ? ` (${n.severity})` : ''}`).join('\n')}` : '',
     `\nYOUR PORTFOLIO\n${portfolioNote}`,
@@ -772,9 +794,14 @@ async function persistBrief(client, brief, date = istDate()) {
     ai_provider:      aiProvider.isConfigured() ? 'ai' : 'template',
     vix_at_brief:     brief.vix_at_brief ?? null,
     market_regime:    brief.market_regime ?? null,
+    nifty_prediction: brief.nifty_prediction?.nifty_prediction ?? null,
+    nifty_confidence: brief.nifty_prediction?.nifty_confidence ?? null,
+    nifty_range_low:  brief.nifty_prediction?.nifty_range_low ?? null,
+    nifty_range_high: brief.nifty_prediction?.nifty_range_high ?? null,
     brief_json:       { ...brief, generated_at: new Date().toISOString() },
   };
-  const r = await db.writeTolerant('morning_briefs', 'upsert', row, ['brief_json', 'vix_at_brief', 'market_regime'],
+  const r = await db.writeTolerant('morning_briefs', 'upsert', row,
+    ['brief_json', 'vix_at_brief', 'market_regime', 'nifty_prediction', 'nifty_confidence', 'nifty_range_low', 'nifty_range_high'],
     { onConflict: 'client_id,brief_date' });
   return { ok: r.ok, row };
 }
@@ -812,4 +839,4 @@ async function generateAndSendMorningBrief(opts = {}) {
   return require('./briefDelivery').deliverMorningBriefs(opts);
 }
 
-module.exports = { marketRegimeLabel, generateAndSendMorningBrief, generateBriefForClient, buildBriefForClient, persistBrief, getSharedSections, istDate, _test: { buildPortfolio, resetPriceCache: () => _px.clear(), buildMarketSnapshot, buildMarketFigures, buildIdeas, pickAcrossClasses, whyLine, cautionLine, confidenceBand } };
+module.exports = { marketRegimeLabel, buildNiftyPrediction, generateAndSendMorningBrief, generateBriefForClient, buildBriefForClient, persistBrief, getSharedSections, istDate, _test: { buildPortfolio, resetPriceCache: () => _px.clear(), buildMarketSnapshot, buildMarketFigures, buildIdeas, pickAcrossClasses, whyLine, cautionLine, confidenceBand } };
