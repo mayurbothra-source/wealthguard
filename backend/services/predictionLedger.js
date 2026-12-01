@@ -56,14 +56,21 @@ function checkpointResult(rec, check, o, todayIst) {
   const on = o.price_as_of || o.checkpoint_date;
   const proof = price > 0 ? ` (₹${price.toLocaleString('en-IN', { maximumFractionDigits: 2 })}${on ? ` on ${fmtDay(String(on).slice(0, 10))}` : ''})` : '';
 
-  const a = String(rec.action).toUpperCase();
+  // Use the DB's direction_correct as the source of truth when available,
+  // so the Sheet and the DB always agree. Fall back to local computation
+  // only for outcomes not yet scored by the trackRecordEngine.
   let verdict;
-  if (a === 'WATCH') verdict = Math.abs(ret) <= WATCH_BAND;
-  else if (Math.abs(ret) < 0.005) verdict = a === 'HOLD' ? true : null;     // 0.00%: inconclusive for BUY/SELL
-  else if (a === 'BUY') verdict = ret > 0;
-  else if (a === 'SELL' || a === 'REDUCE') verdict = ret < 0;
-  else if (a === 'HOLD') verdict = Math.abs(ret) <= HOLD_BAND;
-  else verdict = null;
+  if (o.direction_correct === true || o.direction_correct === false) {
+    verdict = o.direction_correct;
+  } else {
+    const a = String(rec.action).toUpperCase();
+    if (a === 'WATCH') verdict = Math.abs(ret) <= WATCH_BAND;
+    else if (Math.abs(ret) < 0.005) verdict = a === 'HOLD' ? true : null;
+    else if (a === 'BUY') verdict = ret > 0;
+    else if (a === 'SELL' || a === 'REDUCE') verdict = ret < 0;
+    else if (a === 'HOLD') verdict = Math.abs(ret) <= HOLD_BAND;
+    else verdict = null;
+  }
   const mark = verdict === true ? '✓' : verdict === false ? '✗' : '•';
   return { verdict, state: verdict == null ? 'inconclusive' : 'scored', text: `${mark} ${fmtPct(ret)}${verdict == null ? ' inconclusive' : ''}${proof}` };
 }

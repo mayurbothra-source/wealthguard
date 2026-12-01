@@ -140,12 +140,12 @@ const tr=require(ROOT+'/backend/services/trackRecordEngine');
 ck('BUY + rise  → correct',   tr.isDirectionCorrect('BUY',4.2)===true);
 ck('BUY + fall  → incorrect', tr.isDirectionCorrect('BUY',-3.1)===false);
 ck('SELL + fall → correct',   tr.isDirectionCorrect('SELL',-2.5)===true);
-ck('WATCH       → null (was "correct" on any fall)', tr.isDirectionCorrect('WATCH',-1.2)===null);
-ck('WATCH + big rise also null', tr.isDirectionCorrect('WATCH',9)===null);
+ck('WATCH within band → right', tr.isDirectionCorrect('WATCH',-1.2)===true);
+ck('WATCH + big rise → wrong (missed move)', tr.isDirectionCorrect('WATCH',9)===false);
 ck('quiet WATCH banded as held', tr.classifyWatchOutcome(1.4)==='held');
 ck('WATCH that ran up is banded', tr.classifyWatchOutcome(11)==='rose_beyond_band');
 ck('WATCH that fell hard is banded', tr.classifyWatchOutcome(-8)==='fell_beyond_band');
-ck('isDirectionalAction excludes WATCH', tr.isDirectionalAction('WATCH')===false);
+ck('isDirectionalAction includes WATCH', tr.isDirectionalAction('WATCH')===true);
 ck('isDirectionalAction includes BUY',   tr.isDirectionalAction('BUY')===true);
 })();
 
