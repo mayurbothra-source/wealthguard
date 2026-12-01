@@ -30,7 +30,9 @@ const D = eng.isDirectionCorrect;
   ck('REDUCE follows SELL', D('REDUCE', -1) === true && D('REDUCE', 1) === false);
   ck('HOLD within ±2% → correct', D('HOLD', 1.9) === true && D('HOLD', -2) === true && D('HOLD', 0) === true);
   ck('HOLD beyond ±2% → wrong (either way)', D('HOLD', 2.5) === false && D('HOLD', -3) === false);
-  ck('WATCH has no direction', D('WATCH', 5) === null && D('WATCH', -5) === null);
+  ck('WATCH within ±3% → right', D('WATCH', 2) === true && D('WATCH', -2.5) === true);
+  ck('WATCH beyond ±3% → wrong', D('WATCH', 5) === false && D('WATCH', -5) === false);
+  ck('WATCH at 0.00% → inconclusive', D('WATCH', 0) === null);
   ck('WATCH bands unchanged', eng.classifyWatchOutcome(2) === 'held' && eng.classifyWatchOutcome(4) === 'rose_beyond_band' && eng.classifyWatchOutcome(-4) === 'fell_beyond_band');
 
   // ── Engine: suspect / stale / inconclusive / legacy re-score ──

@@ -188,21 +188,28 @@ const eng = require('../backend/services/trackRecordEngine');
 
   // ── SA2: outcome_correct on the recommendation ──
   console.log('\nSA2 outcome_correct');
-  ck('rollup: any wrong checkpoint → false', eng.rollupOutcome([{ direction_correct: true }, { direction_correct: false }]) === false);
-  ck('rollup: all verdicts right → true', eng.rollupOutcome([{ direction_correct: true }, { direction_correct: true }, { direction_correct: null }]) === true);
-  ck('rollup: no verdict (WATCH / not measurable) → null', eng.rollupOutcome([{ direction_correct: null }]) === null && eng.rollupOutcome([]) === null);
+  ck('rollup: 14-Day wrong overrides Weekly right', eng.rollupOutcome([
+    { checkpoint_label: 'Weekly', direction_correct: true },
+    { checkpoint_label: '14-Day', direction_correct: false }]) === false);
+  ck('rollup: 14-Day right is the verdict even with Weekly wrong', eng.rollupOutcome([
+    { checkpoint_label: 'Weekly', direction_correct: false },
+    { checkpoint_label: '14-Day', direction_correct: true }]) === true);
+  ck('rollup: falls back to Weekly when no 14-Day', eng.rollupOutcome([
+    { checkpoint_label: 'Weekly', direction_correct: true },
+    { checkpoint_label: 'Monthly', direction_correct: false }]) === true);
+  ck('rollup: no verdict → null', eng.rollupOutcome([{ checkpoint_label: 'Weekly', direction_correct: null }]) === null && eng.rollupOutcome([]) === null);
   const recRows = DB.rows('recommendations');
   const ocOf = id => recRows.find(r => r.id === id).outcome_correct;
   ck('a BUY scored right at every measured checkpoint → outcome_correct true', ocOf('buy2') === true);
   ck('a static G-Sec BUY with no verdict stays null', (ocOf('buy1') ?? null) === null);
-  ck('a WATCH never gets a verdict', (ocOf('watchBlocked') ?? null) === null);
+  ck('a WATCH within ±3% is scored right', ocOf('watchBlocked') === true);
   const outsNow = DB.rows('recommendation_outcomes');
   const withVerdict = new Set(outsNow.filter(o => o.direction_correct === true || o.direction_correct === false).map(o => o.recommendation_id));
   ck('acceptance: no recommendation with a verdict has outcome_correct null',
     recRows.filter(r => withVerdict.has(r.id) && (r.outcome_correct ?? null) === null).length === 0);
-  // A later wrong checkpoint flips an earlier true.
-  outsNow.filter(o => o.recommendation_id === 'buy2' && o.checkpoint_label === 'Weekly').forEach(o => { o.direction_correct = false; });
+  // The 14-Day horizon checkpoint is the authoritative verdict.
+  outsNow.filter(o => o.recommendation_id === 'buy2' && o.checkpoint_label === '14-Day').forEach(o => { o.direction_correct = false; });
   await eng.runTrackRecordCheckpoints({ now });
-  ck('a later wrong checkpoint flips outcome_correct to false', ocOf('buy2') === false);
+  ck('flipping the 14-Day checkpoint flips outcome_correct', ocOf('buy2') === false);
 })();
 

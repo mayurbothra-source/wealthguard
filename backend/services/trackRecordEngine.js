@@ -82,9 +82,12 @@ function isDirectionCorrect(action, returnPct) {
   if (['BUY', 'SELL', 'REDUCE'].includes(a) && isFlat(returnPct)) return null;
   if (a === 'BUY') return returnPct > 0;
   if (a === 'SELL' || a === 'REDUCE') return returnPct < 0;
-  // HOLD claims the price will hold steady, not that it will rise.
   if (a === 'HOLD') return Math.abs(returnPct) <= HOLD_BAND_PCT;
-  return null;   // WATCH and anything unrecognised: no direction was claimed
+  // WATCH claims "nothing worth acting on" — right if the price stayed inside
+  // ±WATCH_QUIET_BAND_PCT, wrong if a move we missed happened. 0.00%
+  // (flat/stale price) is inconclusive, same as for directional signals.
+  if (a === 'WATCH') return isFlat(returnPct) ? null : Math.abs(returnPct) <= WATCH_QUIET_BAND_PCT;
+  return null;
 }
 
 /** A return that rounds to 0.00%. */
@@ -106,9 +109,9 @@ function classifyWatchOutcome(returnPct) {
   return returnPct > 0 ? 'rose_beyond_band' : 'fell_beyond_band';
 }
 
-/** True when this action made a directional claim at all. */
+/** True when this action made a claim that can be scored right or wrong. */
 function isDirectionalAction(action) {
-  return ['BUY', 'HOLD', 'SELL', 'REDUCE'].includes(String(action || '').toUpperCase());
+  return ['BUY', 'HOLD', 'SELL', 'REDUCE', 'WATCH'].includes(String(action || '').toUpperCase());
 }
 
 /** Every row of a select, paged (PostgREST caps a response at 1,000 rows). */
@@ -277,16 +280,23 @@ async function scoreCheckpoint({ pred, inst, cp, todayIst, now, cache, runLabel 
 
 /**
  * SA2 — the verdict on a recommendation as a whole, from its checkpoints.
- * Strictest wins: any checkpoint wrong → false; otherwise, if at least one
- * checkpoint has a verdict and all verdicts are right → true; no verdict → null.
- * Checkpoints without a verdict (WATCH, not_measurable, inconclusive) are
- * ignored. It is recomputed every run, so a later wrong checkpoint flips an
- * earlier true to false.
+ *
+ * Uses the horizon checkpoint (14-Day) as the definitive verdict, falling back
+ * to Weekly when 14-Day has no verdict yet. A single authoritative checkpoint
+ * prevents a recommendation that was right at one horizon from being marked
+ * wrong overall because a different horizon disagreed.
  */
 function rollupOutcome(outcomes) {
-  const verdicts = (outcomes || []).map(o => o.direction_correct).filter(v => v === true || v === false);
-  if (!verdicts.length) return null;
-  return verdicts.includes(false) ? false : true;
+  const byLabel = {};
+  for (const o of outcomes || []) {
+    if (o.direction_correct === true || o.direction_correct === false) byLabel[o.checkpoint_label] = o.direction_correct;
+  }
+  // Prefer the horizon checkpoint, then fall back through shorter ones.
+  if ('14-Day' in byLabel) return byLabel['14-Day'];
+  if ('Weekly' in byLabel) return byLabel['Weekly'];
+  if ('Monthly' in byLabel) return byLabel['Monthly'];
+  if ('Quarterly' in byLabel) return byLabel['Quarterly'];
+  return null;
 }
 
 /** Write recommendations.outcome_correct for the given ids; only rows whose value changes. */
