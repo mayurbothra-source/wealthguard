@@ -203,17 +203,17 @@ async function fetchInstrumentPrice(instrument) {
   if (src === 'mfapi') {
     if (!instrument.amfi_code) {
       console.warn(`   ⚠ ${instrument.symbol}: price_source=mfapi but amfi_code is null`);
-      return null;
-    }
-    try {
-      const nav = await getMFNav(instrument.amfi_code);
-      if (nav && nav.nav && !isNaN(nav.nav) && nav.nav > 0) {
-        return { price: nav.nav, change_pct: 0, source: 'mfapi_live', as_of: nav.as_of || null };
+    } else {
+      try {
+        const nav = await getMFNav(instrument.amfi_code);
+        if (nav && nav.nav && !isNaN(nav.nav) && nav.nav > 0) {
+          return { price: nav.nav, change_pct: 0, source: 'mfapi_live', as_of: nav.as_of || null };
+        }
+      } catch (e) {
+        console.warn(`   ⚠ MFAPI failed for ${instrument.symbol} (AMFI ${instrument.amfi_code}): ${e.message}`);
       }
-    } catch (e) {
-      console.warn(`   ⚠ MFAPI failed for ${instrument.symbol} (AMFI ${instrument.amfi_code}): ${e.message}`);
     }
-    return null;
+    // Fall through to Yahoo/NSE/last-known instead of returning null
   }
 
   // ── Yahoo Finance (equity, ETF, gold ETF) ─────────────────────────────────
@@ -231,6 +231,25 @@ async function fetchInstrumentPrice(instrument) {
       if (q && q.source === 'nse_live' && !isNaN(q.price) && q.price > 0) return q;
     } catch {}
   }
+
+  // ── Last-known price fallback ────────────────────────────────────────────
+  // When all live sources fail, use the most recent entry_price from a
+  // previous recommendation. This ensures the Sheet always shows a price
+  // and checkpoint scoring has a base to measure from.
+  try {
+    const { data: prev } = await supabaseAdmin
+      .from('recommendations')
+      .select('entry_price_inr, generated_at')
+      .eq('instrument_name', instrument.symbol)
+      .is('client_id', null)
+      .not('entry_price_inr', 'is', null)
+      .order('generated_at', { ascending: false })
+      .limit(1);
+    if (prev?.length && prev[0].entry_price_inr > 0) {
+      console.warn(`   ⚠ ${instrument.symbol}: using last-known price ₹${prev[0].entry_price_inr} from ${String(prev[0].generated_at).slice(0, 10)}`);
+      return { price: prev[0].entry_price_inr, change_pct: 0, source: 'last_known', as_of: prev[0].generated_at };
+    }
+  } catch {}
 
   return null;
 }
