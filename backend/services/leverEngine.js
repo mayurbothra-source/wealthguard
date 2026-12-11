@@ -78,15 +78,15 @@ function bandLower(value, bands, fallback = 5) {
 
 const BASELINE = {
   fundamental:   { large_cap_equity:7, mid_cap_equity:6, small_cap_equity:5, large_cap_fund:7,
-                   flexi_mid_fund:6, index_etf:7, gold:6, bond_gsec:8, debt_fund:8, watchlist:5 },
-  management:    { large_cap_equity:7, mid_cap_equity:6, small_cap_equity:5, large_cap_fund:8,
-                   flexi_mid_fund:7, index_etf:9, gold:9, bond_gsec:10, debt_fund:9, watchlist:5 },
+                   flexi_mid_fund:6, index_etf:7, gold:6, bond_gsec:6, debt_fund:6, watchlist:5 },
+  management:    { large_cap_equity:7, mid_cap_equity:6, small_cap_equity:5, large_cap_fund:7,
+                   flexi_mid_fund:6, index_etf:7, gold:7, bond_gsec:5, debt_fund:5, watchlist:5 },
   sector_timing: { large_cap_equity:7, mid_cap_equity:6, small_cap_equity:5, large_cap_fund:7,
-                   flexi_mid_fund:6, index_etf:7, gold:6, bond_gsec:7, debt_fund:7, watchlist:5 },
-  competitive:   { large_cap_equity:7, mid_cap_equity:6, small_cap_equity:5, large_cap_fund:8,
-                   flexi_mid_fund:7, index_etf:8, gold:9, bond_gsec:10, debt_fund:9, watchlist:5 },
+                   flexi_mid_fund:6, index_etf:7, gold:6, bond_gsec:6, debt_fund:6, watchlist:5 },
+  competitive:   { large_cap_equity:7, mid_cap_equity:6, small_cap_equity:5, large_cap_fund:7,
+                   flexi_mid_fund:6, index_etf:7, gold:7, bond_gsec:5, debt_fund:5, watchlist:5 },
   risk_adjusted: { large_cap_equity:7, mid_cap_equity:6, small_cap_equity:5, large_cap_fund:7,
-                   flexi_mid_fund:6, index_etf:7, gold:6, bond_gsec:8, debt_fund:9, watchlist:5 },
+                   flexi_mid_fund:6, index_etf:7, gold:6, bond_gsec:5, debt_fund:5, watchlist:5 },
 };
 
 const baseFor = (lever, cat) => BASELINE[lever]?.[cat] ?? 6;
@@ -165,27 +165,27 @@ function leverFundamental(f, cat, ps) {
   const pe = f.forward_pe ?? f.trailing_pe;
   if (pe != null) {
     used++;
-    if (pe < 0)        { s -= 1.5; parts.push('loss-making'); }
+    if (pe < 0)        { s -= 2.0; parts.push('loss-making'); }
     else {
       const v = bandLower(pe, [[15,8],[22,7],[30,6],[45,4],[Infinity,3]]);
-      s += (v - 5) * 0.5;
+      s += (v - 5) * 0.8;
       parts.push(`PE ${pe.toFixed(1)}`);
     }
   }
   if (f.price_to_book != null && f.price_to_book > 0) {
     used++;
-    s += (bandLower(f.price_to_book, [[1.5,8],[3,7],[5,6],[8,4],[Infinity,3]]) - 5) * 0.35;
+    s += (bandLower(f.price_to_book, [[1.5,8],[3,7],[5,6],[8,4],[Infinity,3]]) - 5) * 0.6;
   }
   if (f.earnings_growth != null) {
     used++;
     const g = f.earnings_growth * 100;
-    s += (band(g, [[25,9],[15,8],[5,6],[0,5],[-Infinity,3]]) - 5) * 0.5;
+    s += (band(g, [[25,9],[15,8],[5,6],[0,5],[-Infinity,3]]) - 5) * 0.8;
     parts.push(`earnings ${g >= 0 ? '+' : ''}${g.toFixed(0)}%`);
   }
   if (f.profit_margin != null) {
     used++;
     const m = f.profit_margin * 100;
-    s += (band(m, [[20,9],[12,8],[6,6],[0,5],[-Infinity,3]]) - 5) * 0.35;
+    s += (band(m, [[20,9],[12,8],[6,6],[0,5],[-Infinity,3]]) - 5) * 0.6;
   }
 
   if (!used) {
@@ -217,19 +217,19 @@ function leverManagement(f, cat) {
   if (f.return_on_equity != null) {
     used++;
     const roe = f.return_on_equity * 100;
-    s += (band(roe, [[20,9],[15,8],[10,7],[5,5],[-Infinity,3]]) - 5) * 0.6;
+    s += (band(roe, [[20,9],[15,8],[10,7],[5,5],[-Infinity,3]]) - 5) * 0.9;
     parts.push(`ROE ${roe.toFixed(0)}%`);
   }
   if (f.debt_to_equity != null) {
     used++;
     // Yahoo reports this as a percentage (45.2 = 0.45x)
     const de = f.debt_to_equity;
-    s += (bandLower(de, [[25,9],[60,8],[100,6],[175,4],[Infinity,2]]) - 5) * 0.6;
+    s += (bandLower(de, [[25,9],[60,8],[100,6],[175,4],[Infinity,2]]) - 5) * 0.9;
     if (de > 100) parts.push(`debt/equity ${(de/100).toFixed(1)}x — high`);
   }
   if (f.operating_margin != null) {
     used++;
-    s += (band(f.operating_margin * 100, [[20,8],[12,7],[5,6],[0,5],[-Infinity,3]]) - 5) * 0.35;
+    s += (band(f.operating_margin * 100, [[20,8],[12,7],[5,6],[0,5],[-Infinity,3]]) - 5) * 0.6;
   }
 
   if (!used) return { score: baseFor('management', cat), source: 'baseline', detail: 'no usable fields' };
@@ -250,11 +250,11 @@ function leverSentiment(ps, cat) {
   let s = 5; const parts = [];
 
   if (ps.return_1m != null) {
-    s += (band(ps.return_1m, [[8,9],[3,7],[0,6],[-5,4],[-Infinity,3]]) - 5) * 0.6;
+    s += (band(ps.return_1m, [[8,9],[3,7],[0,6],[-5,4],[-Infinity,3]]) - 5) * 0.9;
     parts.push(`${ps.return_1m >= 0 ? '+' : ''}${ps.return_1m.toFixed(1)}% in a month`);
   }
   if (ps.return_3m != null) {
-    s += (band(ps.return_3m, [[15,9],[6,7],[0,6],[-8,4],[-Infinity,3]]) - 5) * 0.6;
+    s += (band(ps.return_3m, [[15,9],[6,7],[0,6],[-8,4],[-Infinity,3]]) - 5) * 0.9;
   }
   return { score: lv(s), source: 'measured', detail: parts[0] || 'momentum flat' };
 }
@@ -439,6 +439,9 @@ function scoreInstrument(instrument, macroData, metrics) {
   const hasOwnPriceData = !!(ps && (ps.data_points || 0) >= MIN_POINTS_MOMENTUM);
   const insufficient_data = !hasOwnPriceData;
 
+  const volatility_pct = ps?.volatility_pct ?? null;
+  const return_3m = ps?.return_3m ?? null;
+
   return {
     ...levers,
     composite,
@@ -451,6 +454,8 @@ function scoreInstrument(instrument, macroData, metrics) {
       insufficient_reason: insufficient_data
         ? (metrics?.price_reason || 'no price history available for this instrument')
         : null,
+      volatility_pct,
+      return_3m,
     },
   };
 }
@@ -460,6 +465,8 @@ function scoreInstrument(instrument, macroData, metrics) {
  *
  *   static reference price          → WATCH  ("Reference (price not live)")
  *   no own price history (no-data)  → WATCH
+ *   low volatility (< 5% ann.)     → WATCH  (too stable for directional calls)
+ *   SELL after > 5% 3m decline      → WATCH  (decline already happened)
  *   composite >= 70                 → BUY
  *   composite 50–69                 → WATCH
  *   composite <  50                 → SELL
@@ -473,9 +480,17 @@ function scoreInstrument(instrument, macroData, metrics) {
  * price has no market behaviour to call.
  */
 const BUY_AT = 70, WATCH_AT = 50;
-function decideAction({ composite, insufficient_data, price_source }) {
+const LOW_VOL_THRESHOLD = 5;
+const SELL_DECLINE_THRESHOLD = -5;
+function decideAction({ composite, insufficient_data, price_source, volatility_pct, return_3m }) {
   if (price_source === 'static') return { action: 'WATCH', reason: 'Reference (price not live)' };
   if (insufficient_data) return { action: 'WATCH', reason: 'no price history of its own — no directional call' };
+  if (volatility_pct != null && volatility_pct < LOW_VOL_THRESHOLD) {
+    return { action: 'WATCH', reason: 'volatility too low for a directional call' };
+  }
+  if (composite < WATCH_AT && return_3m != null && return_3m < SELL_DECLINE_THRESHOLD) {
+    return { action: 'WATCH', reason: 'decline already materialised — not calling SELL after the fact' };
+  }
   if (composite >= BUY_AT) return { action: 'BUY', reason: null };
   if (composite >= WATCH_AT) return { action: 'WATCH', reason: null };
   return { action: 'SELL', reason: null };
@@ -483,6 +498,7 @@ function decideAction({ composite, insufficient_data, price_source }) {
 
 module.exports = {
   scoreInstrument, decideAction, BUY_AT, WATCH_AT,
+  LOW_VOL_THRESHOLD, SELL_DECLINE_THRESHOLD,
   leverTechnical, leverFundamental, leverManagement, leverSentiment,
   leverInstitutional, leverSectorTiming, leverMacro, leverCompetitive,
   leverRiskAdjusted,
