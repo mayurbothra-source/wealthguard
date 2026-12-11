@@ -45,3 +45,23 @@ const flat = F.computePriceStats(Array.from({ length: 260 }, (_, i) => 100 + Mat
 const s2 = L.scoreInstrument(inst, macro, { price_stats: flat, fundamentals: null, peer_median_return_3m: 2, peer_count: 10 });
 ck(`a flat, going-nowhere series is not a BUY (composite ${s2.composite}) — quality not lowered`,
   L.decideAction({ composite: s2.composite, insufficient_data: false, price_source: 'yahoo' }).action !== 'BUY');
+
+console.log('\nVolatility gate');
+ck('low-vol instrument (2%) forced to WATCH even at composite 75',
+  L.decideAction({ composite: 75, insufficient_data: false, price_source: 'mfapi', volatility_pct: 2 }).action === 'WATCH');
+ck('low-vol reason explains why',
+  /volatility/.test(L.decideAction({ composite: 75, insufficient_data: false, price_source: 'mfapi', volatility_pct: 2 }).reason));
+ck('normal-vol instrument (15%) still gets BUY at 75',
+  L.decideAction({ composite: 75, insufficient_data: false, price_source: 'yahoo', volatility_pct: 15 }).action === 'BUY');
+ck('null volatility does not block (data not available)',
+  L.decideAction({ composite: 75, insufficient_data: false, price_source: 'yahoo', volatility_pct: null }).action === 'BUY');
+ck('threshold is exported', L.LOW_VOL_THRESHOLD === 5);
+
+console.log('\nMomentum-reversal guard for SELL');
+ck('SELL blocked when 3m return already < -5%',
+  L.decideAction({ composite: 40, insufficient_data: false, price_source: 'yahoo', return_3m: -12 }).action === 'WATCH');
+ck('SELL allowed when 3m return is mild (-3%)',
+  L.decideAction({ composite: 40, insufficient_data: false, price_source: 'yahoo', return_3m: -3 }).action === 'SELL');
+ck('SELL allowed when no return data',
+  L.decideAction({ composite: 40, insufficient_data: false, price_source: 'yahoo', return_3m: null }).action === 'SELL');
+ck('threshold is exported', L.SELL_DECLINE_THRESHOLD === -5);

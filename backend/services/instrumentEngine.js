@@ -913,7 +913,8 @@ async function _runInstrumentScoringEngineInner() {
         // on something never measured is the claim this platform's track
         // record exists to rule out.
         const decision = require('./leverEngine').decideAction({
-          composite, insufficient_data: audit.insufficient_data, price_source: instrument.price_source });
+          composite, insufficient_data: audit.insufficient_data, price_source: instrument.price_source,
+          volatility_pct: audit.volatility_pct, return_3m: audit.return_3m });
         const proposedAction = decision.action;
 
         if (decision.reason) {
